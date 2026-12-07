@@ -1,158 +1,43 @@
 <p align="center">
   <a href="README.md">English</a> | <a href="README.ko.md">한국어</a>
 </p>
+
 <h1 align="center">RAG Audit Pipeline</h1>
 
-<p align="center">A diagnostic tool that detects, quantifies, and repairs the data-quality issues that degrade RAG retrieval accuracy</p>
+<p align="center">A diagnostic pipeline that detects, quantifies, and repairs data-quality defects degrading RAG retrieval accuracy.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
-  [![CI](https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml)
+  <a href="https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml"><img src="https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/API%20keys-not%20required-success" alt="API keys not required">
 </p>
 
-The main culprit behind degraded RAG performance is often the **data**, not the
-model — duplicate documents contaminate retrieval results, documents that *look*
-like answers but contain none push the real answers out of the top-k, and
-over-aggressive cleaning deletes the answers themselves. This tool turns each of
-those into a **measurable problem**, diagnoses it, and verifies every repair
-with a fair before/after benchmark.
+Degraded RAG retrieval is often caused by corpus defects rather than the embedding model: duplicate chunks crowd the top-k, plausible distractors outrank ground-truth passages, and aggressive deduplication deletes answers altogether. This pipeline turns each failure mode into a measurable check, repairs the corpus, and verifies the effect in an 8-cell before/after ablation.
 
-Every design decision is grounded in RAG failure research —
-the seven failure points of [Barnett et al. (CAIN 2024)](https://arxiv.org/abs/2401.05856)
-and the document taxonomy of [Cuconasu et al. (SIGIR 2024)](https://arxiv.org/abs/2401.14887).
-Primary-source verification notes: [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md).
+Design decisions map to two primary RAG failure studies: the seven failure points in [Barnett et al. (CAIN 2024)](https://arxiv.org/abs/2401.05856) and the document taxonomy in [Cuconasu et al. (SIGIR 2024)](https://arxiv.org/abs/2401.14887) (verification notes in [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md)).
 
 ---
-
-## Key Features
-
-| Feature | Description | Grounding |
-|---------|-------------|-----------|
-| **Two-stage deduplication** | MinHash/LSH lexical candidates → embedding-cosine verification. ~O(n) scaling + refuses to over-merge template-heavy corpora | Standard dedup practice |
-| **Model-calibrated thresholds** | Duplicate thresholds matched to each embedding model's similarity scale (e5: 0.985, Cohere: 0.92) | Own measurements (see Findings) |
-| **Hard-distractor analysis** | Attributes, per query, which documents push answers out of the top-k | Power of Noise (SIGIR'24) |
-| **Automatic failure classification** | Classifies per-query failures as FP1 (missing content) / FP2 (missed top-ranked) — over-cleaning that destroys answers becomes immediately visible | Seven Failure Points (CAIN'24) |
-| **Hybrid retrieval** | BM25 (Korean bigram tokenizer) + dense, fused with RRF | Hybrid search literature |
-| **Fair benchmarking** | 8-cell ablation {original, cleaned} × {dense, hybrid} × {±rerank} with bootstrap 95% CIs | Own methodology |
-| **Label-verified cleaning** | Measures whether removed documents were *actually* duplicates (precision/recall) | Controlled eval set |
-
-## Verified Results (controlled eval set: 222 docs / 60 queries, local e5 embeddings)
-
-| Item | Result |
-|------|--------|
-| Dedup precision / recall | **0.90 / 1.00** (zero gold originals deleted) |
-| NDCG@10 after cleaning | Hybrid **0.958** (original 0.948) · Dense **0.925** (original 0.924) — maintained/improved with 19% fewer docs |
-| Reranking effect | **+0.06 NDCG** (largest single lift, consistent across all arms) |
-| Hybrid effect (code-lookup queries) | dense 0.904 → **hybrid 0.994** |
-| Failure-diagnosis demo | With a miscalibrated threshold (0.92), the tool auto-detects **"answers destroyed for 35/60 queries" as FP1** |
-
-> The eval set is a controlled synthetic corpus whose documents carry class
-> labels from the [Power of Noise taxonomy](docs/RESEARCH_NOTES.md)
-> (gold/relevant/related/irrelevant + duplicate/low-quality defects). Because
-> every document's answer-bearing status is known, retrieval failures can be
-> **attributed to specific data-quality causes** — something a real scraped
-> corpus cannot offer. (`scripts/generate_eval_dataset.py`)
-
----
-
-## Findings from Building This
-
-Building the measurement tool exposed the tool's own defects. All fixed, with
-reproducible experiments:
-
-1. **Embedding similarity scales are not portable across models.** Applying
-   the Cohere-calibrated duplicate threshold (0.92) to e5 sweeps up even
-   unrelated documents (cosine ≈ 0.80): 196 of 222 documents got deleted as
-   "duplicates" (hit rate 1.0 → 0.17). Measured, e5's true duplicate boundary
-   is ≈ 0.985. → Embedding providers now expose a model-calibrated
-   recommended threshold.
-2. **"Keep the longest document" is dangerous.** A perturbed copy is often
-   *longer* than the clean original (added prefixes/whitespace), so this rule
-   deleted 15 clean originals in favor of corrupted copies. → Replaced with
-   cleanest-copy selection (fewest typographic artifacts).
-3. **Flat NDCG punishes deduplication.** If duplicate copies sit in the ground
-   truth, removing them counts as "answers not retrieved" (looks like
-   0.93 → 0.78). → Added present-answer evaluation + fact-level recall.
-4. **A standard NDCG implementation bug.** The previous version normalized
-   only within the retrieved list, so retrieving 1 of 3 relevant docs at rank
-   1 scored a perfect 1.0 — the source of the repo's former inflated "+183%"
-   claim. → Replaced with the standard definition (IDCG over the full
-   relevant set), locked in by tests.
-
-## Install · Run
-
-**No API keys required.** The default backend is sentence-transformers
-(multilingual e5) + an in-memory vector store — clone and run.
-
-```bash
-git clone https://github.com/chaeminyoon/RAG-Audit-Pipeline.git
-cd RAG-Audit-Pipeline
-pip install -r requirements.txt
-cp .env.example .env          # defaults (local backend) work as-is
-
-# Streamlit UI
-python -m streamlit run src/main.py
-
-# Or the CLI benchmark (generate the controlled eval set → 8-cell ablation)
-python scripts/generate_eval_dataset.py
-python scripts/benchmark.py --strategy moderate
-```
-
-To use Cohere/Pinecone instead, set `EMBEDDING_BACKEND=cohere`,
-`VECTOR_BACKEND=pinecone` and the API keys in `.env` (optional).
-
-### Reproducing the failure case (failure-diagnosis demo)
-
-```bash
-# Clean with a miscalibrated threshold → watch FP1 (answer destruction) get detected
-python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
-# Output: warning: cleaning destroyed all answers for 35 queries
-#         failure classification[cleaned]: {'fp1_missing_content': [...35...]}
-```
-
-### Dynamic threshold (no per-model calibration)
-
-Instead of a fixed cutoff, `--threshold-mode dynamic` estimates the duplicate
-threshold per scan from the corpus's own pair-similarity distribution: a
-Gaussian-KDE density over the candidate-pair cosines exposes the valley
-between the near-duplicate mode and the merely-related mode, and the cutoff
-lands at its deepest point. On the controlled eval corpus this finds 0.977 —
-inside the same empty gap (0.97–0.99) as the hand-calibrated 0.985 — with no
-per-model constant. When the distribution carries no reliable signal — too
-few candidate pairs, fewer than two density modes, or a valley that isn't
-deep enough — it falls back to the static, model-calibrated value and says so.
-
-![dynamic threshold estimation](docs/images/dynamic-threshold.svg)
-
-```bash
-python scripts/benchmark.py --threshold-mode dynamic
-# Output: [threshold] dynamic 0.977 (depth=0.92, n_pairs=301)
-#     or: [threshold] static fallback 0.985 (too few pairs (12 < 30))
-```
-
-The same option is available in the app (sidebar → "Dynamic threshold
-(auto)") and via `THRESHOLD_MODE=dynamic` in `.env`.
 
 ## Architecture
 
-```
+```text
 Documents (CSV / PDF)
    │
    ▼
-[1] Ingest    ─── load + sentence-chunk → documents
+[1] Ingest    ─── load + sentence-chunk -> documents
    │
    ▼
-[2] Scan      ─── embed · 2-stage dedup (MinHash → cosine) · quality analysis
+[2] Scan      ─── embed · 2-stage dedup (MinHash -> cosine) · quality analysis
    │
    ▼
-[3] Clean     ─── drop duplicates / noise, keep answers
+[3] Clean     ─── drop duplicates / noise, preserve answers
    │
    ▼
 [4] Index     ─── vector store + BM25
    │
    ▼
-[5] Retrieve  ─── dense · bm25 · hybrid (RRF)   ·   optional cross-encoder rerank
+[5] Retrieve  ─── dense · bm25 · hybrid (RRF) · optional cross-encoder rerank
    │
    ▼
 [6] Evaluate  ─── 8-cell ablation · NDCG / MRR / recall · bootstrap 95% CI
@@ -164,30 +49,104 @@ Documents (CSV / PDF)
 Report (Markdown)
 ```
 
-**Swappable backends** — `scan · index · retrieve · rerank` each resolve a backend through a shared interface: **local** (default, fully offline — no API keys) or **cohere / pinecone** (optional). See `EmbeddingProvider`, `VectorStore`, `BaseReranker`.
+**Swappable backends**: `scan`, `index`, `retrieve`, and `rerank` share abstract interfaces (`EmbeddingProvider`, `VectorStore`, `BaseReranker`) defaulting to fully offline local execution (multilingual e5 + NumPy vector store) with optional Cohere and Pinecone backends.
 
-## CLI in action
+## Key Capabilities & Thresholding Methodology
 
-One command scans, cleans, runs the 8-cell ablation, and prints label-verified
-diagnostics — dedup precision/recall, failure classification, and hard-distractor
-analysis (no API keys, ~40 s on a laptop CPU):
+| Feature | Implementation | Grounding |
+|---|---|---|
+| **Two-stage deduplication** | MinHash/LSH lexical candidate generation followed by embedding cosine verification (`O(n)` scaling; avoids over-merging template-heavy corpora) | Standard dedup practice |
+| **Static + dynamic thresholding** | Model-calibrated defaults (`e5: 0.985`, `Cohere: 0.92`) plus KDE-valley auto-estimation (`--threshold-mode dynamic`) | Own measurements |
+| **Hard-distractor attribution** | Per-query tracking of non-answer documents displacing gold passages out of top-k | Power of Noise (SIGIR'24) |
+| **Failure classification** | Labels per-query misses as `FP1` (missing content after over-cleaning) or `FP2` (ranking failure) | Seven Failure Points (CAIN'24) |
+| **Hybrid retrieval & ablation** | Korean-bigram BM25 + dense RRF fusion across an 8-cell `{original, cleaned} x {dense, hybrid} x {+/-rerank}` grid with bootstrap 95% CIs | Hybrid search literature |
+| **Label-verified cleaning** | Measures duplicate precision/recall and gold-document preservation on a controlled eval corpus | Controlled eval set |
 
-![benchmark run](docs/images/cli-benchmark.svg)
+### From Static Calibration to Dynamic Thresholding
 
-Feed it a deliberately wrong duplicate threshold and the tool doesn't silently
-degrade — it **auto-classifies the damage as FP1 (missing content)** and tells you
-35 of 60 queries just lost every answer:
+Fixed duplicate thresholds fail to transfer across embedding models because cosine similarity distributions differ (`e5` clusters higher than `Cohere`, so applying Cohere's `0.92` cutoff to `e5` sweeps unrelated documents into duplicate removal). Beyond per-model calibrated defaults (`0.985` for `e5`), `--threshold-mode dynamic` estimates the cutoff directly from each corpus's candidate-pair cosine distribution:
 
-![failure diagnosis](docs/images/cli-failure-demo.svg)
+1. Fits a Gaussian KDE over candidate-pair similarities to locate the valley between near-duplicate and merely-related pairs.
+2. Places the cutoff at the deepest valley (`0.977` on the eval corpus, inside the `0.97–0.99` separation gap).
+3. Falls back automatically to the calibrated static threshold with an explicit reason when candidate pairs are too sparse (`< 30`), unimodal, or shallow.
 
-Every run also writes a shareable Markdown report (`reports/*.md`) — corpus summary,
-label-verified cleaning quality, the full 8-cell ablation, and diagnostics:
+![Dynamic threshold estimation](docs/images/dynamic-threshold.svg)
 
-![generated report](docs/images/report-preview.svg)
+Enable it in CLI runs (`--threshold-mode dynamic`), the Streamlit sidebar (`Dynamic threshold (auto)`), or `.env` (`THRESHOLD_MODE=dynamic`).
+
+## Verified Benchmark Results
+
+Evaluated on the controlled synthetic corpus (`222` docs, `60` queries, local multilingual-e5 embeddings; [reports/benchmark_moderate_two_stage_k10.md](reports/benchmark_moderate_two_stage_k10.md)):
+
+| Metric | Result |
+|---|---|
+| Corpus pruning | `222 -> 180` docs (`-19%`; `40` duplicates + `2` short fragments) |
+| Dedup precision / recall | **0.90 / 1.00** (`0` gold originals deleted) |
+| Hybrid NDCG@10 | **0.958** (original `0.948`) |
+| Dense NDCG@10 | **0.925** (original `0.924`) |
+| Cross-encoder rerank | **0.984** (original) / **0.979** (cleaned) |
+| Hybrid lift on code-lookup queries | dense `0.904` -> **hybrid 0.994** |
+| Failure-diagnosis check | Miscalibrated cutoff (`0.92`) triggers **`FP1` on 35/60 queries** |
+
+**Interpreting cleaning vs. reranking**: Cross-encoder reranking delivers the largest single retrieval lift (`+0.06 NDCG` over dense base). Deduplication plays a complementary operational role: it shrinks index size by `19%` with zero gold-answer loss while raising hybrid NDCG@10 (`0.948 -> 0.958`), and the `FP1` guard surfaces catastrophic over-cleaning immediately when thresholds are misconfigured.
+
+> The eval corpus tags every passage with document-class labels from the [Power of Noise taxonomy](docs/RESEARCH_NOTES.md) (`gold`, `relevant`, `related`, `irrelevant`, plus injected duplicate/noise defects) via `scripts/generate_eval_dataset.py`, enabling direct attribution of retrieval failures.
+
+## Engineering Findings
+
+Four defects uncovered and resolved while building the evaluation harness:
+
+1. **Cosine scales are not portable across embedding models.** Applying a Cohere-calibrated `0.92` threshold to `e5` flagged 196/222 documents as duplicates (dropping hit rate from `1.0` to `0.17`). Providers now expose model-calibrated defaults (`0.985` for `e5`).
+2. **"Keep the longest document" corrupts clean originals.** Perturbed copies with extra whitespace or prefixes are longer than clean originals, causing 15 gold originals to be deleted in favor of noisy copies. Replaced with cleanest-copy selection (fewest typographic artifacts).
+3. **Flat NDCG penalizes valid deduplication.** When duplicate copies remain in ground truth, removing redundant copies registers as missed answers (`0.93 -> 0.78`). Added present-answer evaluation and fact-level recall.
+4. **Full-set IDCG normalization matters.** Normalizing NDCG only over retrieved documents instead of the full relevant set can score 1/3 relevant hits at rank 1 as `1.0`. The evaluator enforces standard full-set IDCG locked down by unit tests.
+
+## CLI in Action
+
+A single CLI command scans, cleans, runs the 8-cell ablation, and prints label-verified diagnostics (~40s on laptop CPU, no API keys):
+
+![Benchmark run](docs/images/cli-benchmark.svg)
+
+Passing a miscalibrated cutoff (`0.92`) triggers an explicit `FP1` alert showing 35/60 queries lost their answers:
+
+![Failure diagnosis](docs/images/cli-failure-demo.svg)
+
+Each run also writes a shareable Markdown summary under `reports/*.md`:
+
+![Generated report](docs/images/report-preview.svg)
+
+## Install & Quick Start
+
+**No API keys required** (defaults to local `sentence-transformers` + in-memory NumPy store).
+
+```bash
+git clone https://github.com/chaeminyoon/RAG-Audit-Pipeline.git
+cd RAG-Audit-Pipeline
+pip install -r requirements.txt
+cp .env.example .env
+
+# Launch Streamlit UI
+python -m streamlit run src/main.py
+
+# Or run the CLI ablation benchmark
+python scripts/generate_eval_dataset.py
+python scripts/benchmark.py --strategy moderate
+
+# Test dynamic KDE threshold estimation
+python scripts/benchmark.py --threshold-mode dynamic
+
+# Reproduce FP1 answer-destruction diagnosis with a miscalibrated threshold
+python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
+
+# Run tests
+pytest -q tests/
+```
+
+To use optional API backends, set `EMBEDDING_BACKEND=cohere`, `VECTOR_BACKEND=pinecone`, and your API keys in `.env`.
 
 ## Project Structure
 
-```
+```text
 RAG-Audit-Pipeline/
 ├── src/
 │   ├── main.py                  # Streamlit app
@@ -195,37 +154,32 @@ RAG-Audit-Pipeline/
 │   ├── vectordb/                # VectorStore: local(numpy) | pinecone
 │   ├── retrieval/               # BM25 (Korean bigrams) + RRF hybrid
 │   ├── scanner/
-│   │   ├── scanner.py           # scan orchestrator
-│   │   ├── noise_detector.py    # duplicate detection (embedding | two_stage)
+│   │   ├── scanner.py           # Scan orchestrator
+│   │   ├── noise_detector.py    # Duplicate detection (embedding | two_stage | dynamic)
 │   │   ├── minhash_dedup.py     # MinHash/LSH candidate generation
-│   │   ├── distractor_analyzer.py  # hard distractors + FP1/FP2 classification
-│   │   ├── text_analyzer.py     # text quality (6 issue types)
-│   │   └── cleaner.py           # cleaning strategies (3 levels)
-│   ├── evaluator/               # metrics (standard NDCG/MRR/…), reranker, comparison
-│   ├── evalgen/                 # controlled eval-set generator (class labels)
-│   └── ingest/                  # CSV/PDF parsers, chunker
+│   │   ├── distractor_analyzer.py # Hard distractors + FP1/FP2 classification
+│   │   ├── text_analyzer.py     # Text quality checks (6 issue types)
+│   │   └── cleaner.py           # Cleaning strategies (3 levels)
+│   ├── evaluator/               # Standard NDCG/MRR metrics, reranker, 8-cell comparison
+│   ├── evalgen/                 # Controlled eval-set generator
+│   └── ingest/                  # CSV/PDF parsers and chunker
 ├── scripts/
-│   ├── generate_eval_dataset.py # eval-set generation CLI
+│   ├── generate_eval_dataset.py # Eval-set generator CLI
 │   └── benchmark.py             # 8-cell ablation benchmark CLI
-├── tests/                       # 76 tests
-├── docs/RESEARCH_NOTES.md       # primary-source verification notes
-└── data/eval/                   # generated locally via scripts/generate_eval_dataset.py (222 docs / 60 queries)
+├── tests/                       # Pytest regression suite (CI verified)
+├── docs/RESEARCH_NOTES.md       # Primary-source verification notes
+└── data/eval/                   # Generated locally via scripts/generate_eval_dataset.py (222 docs / 60 queries)
 ```
 
 ## Limitations & Next Steps
 
-- The eval set is a **controlled synthetic** corpus — it enables attribution
-  but cannot capture the full noise diversity of real corpora. Real-data
-  validation is the next step.
-- Distractor analysis requires ground-truth queries; an approximation for
-  GT-less corpora (query synthesis) is not implemented.
-- The chunk-size sweep benchmark is deferred (needs a long-document corpus;
-  the current eval set is short-form).
-- Distractor / failure-classification views are CLI-report only (not yet
-  surfaced in the Streamlit UI).
+- **Synthetic eval corpus**: Enables exact failure attribution, but real scraped corpora add broader noise; validation on public real-world retrieval datasets is the next step.
+- **Ground-truth dependency**: Distractor analysis requires labeled queries; query synthesis for unlabeled corpora is not yet implemented.
+- **Short-form documents**: Chunk-size sweep benchmarking is deferred until a long-document corpus is added.
+- **CLI-only diagnostics**: Distractor and `FP1`/`FP2` breakdown views currently emit in CLI/Markdown reports rather than the Streamlit UI.
 
-## References
+## References & License
 
-- Barnett et al., *Seven Failure Points When Engineering a RAG System*, CAIN 2024 — [arXiv:2401.05856](https://arxiv.org/abs/2401.05856)
-- Cuconasu et al., *The Power of Noise: Redefining Retrieval for RAG Systems*, SIGIR 2024 — [arXiv:2401.14887](https://arxiv.org/abs/2401.14887)
-- Detailed verification & citations: [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md)
+- Barnett et al., *Seven Failure Points When Engineering a RAG System*, CAIN 2024 ([arXiv:2401.05856](https://arxiv.org/abs/2401.05856))
+- Cuconasu et al., *The Power of Noise: Redefining Retrieval for RAG Systems*, SIGIR 2024 ([arXiv:2401.14887](https://arxiv.org/abs/2401.14887))
+- Primary-source notes: [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.md) · License: [MIT](LICENSE)

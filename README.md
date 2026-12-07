@@ -7,7 +7,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/tests-76%20passed-brightgreen?logo=pytest&logoColor=white" alt="76 passed">
+  [![CI](https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml)
   <img src="https://img.shields.io/badge/API%20keys-not%20required-success" alt="API keys not required">
 </p>
 
@@ -42,7 +42,7 @@ Primary-source verification notes: [docs/RESEARCH_NOTES.md](docs/RESEARCH_NOTES.
 | Item | Result |
 |------|--------|
 | Dedup precision / recall | **0.90 / 1.00** (zero gold originals deleted) |
-| NDCG@10 after cleaning | 0.936 (original 0.927 — maintained/improved with 19% fewer docs) |
+| NDCG@10 after cleaning | Hybrid **0.958** (original 0.948) · Dense **0.925** (original 0.924) — maintained/improved with 19% fewer docs |
 | Reranking effect | **+0.06 NDCG** (largest single lift, consistent across all arms) |
 | Hybrid effect (code-lookup queries) | dense 0.904 → **hybrid 0.994** |
 | Failure-diagnosis demo | With a miscalibrated threshold (0.92), the tool auto-detects **"answers destroyed for 35/60 queries" as FP1** |
@@ -209,7 +209,7 @@ RAG-Audit-Pipeline/
 │   └── benchmark.py             # 8-cell ablation benchmark CLI
 ├── tests/                       # 76 tests
 ├── docs/RESEARCH_NOTES.md       # primary-source verification notes
-└── data/eval/                   # generated eval set (222 docs / 60 queries)
+└── data/eval/                   # generated locally via scripts/generate_eval_dataset.py (222 docs / 60 queries)
 ```
 
 ## Limitations & Next Steps

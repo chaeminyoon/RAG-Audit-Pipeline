@@ -5,7 +5,7 @@
 **RAG 검색 정확도를 떨어뜨리는 데이터 품질 문제를 탐지·정량화·수리하는 진단 도구**
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
-[![Tests](https://img.shields.io/badge/tests-76%20passed-brightgreen.svg)](tests/)
+[![CI](https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml)
 [![Local First](https://img.shields.io/badge/API%20keys-not%20required-success.svg)](#설치--실행)
 
 RAG 성능 저하의 주범은 모델이 아니라 **데이터**인 경우가 많습니다 — 중복 문서가
@@ -37,7 +37,7 @@ RAG 성능 저하의 주범은 모델이 아니라 **데이터**인 경우가 �
 | 항목 | 수치 |
 |------|------|
 | 중복 제거 정밀도 / 재현율 | **0.90 / 1.00** (gold 원본 오삭제 0건) |
-| 클리닝 후 NDCG@10 | 0.936 (원본 0.927 — 문서 19% 감축에도 유지·개선) |
+| 클리닝 후 NDCG@10 | 하이브리드 **0.958** (원본 0.948) · Dense **0.925** (원본 0.924) — 문서 19% 감축에도 유지·개선 |
 | 리랭킹 효과 | **+0.06 NDCG** (최대 단일 효과, 모든 팔에서 일관) |
 | 하이브리드 효과 (코드 조회 쿼리) | dense 0.904 → **hybrid 0.994** |
 | 실패 진단 데모 | 잘못된 임계값(0.92) 사용 시 **"정답 파괴된 쿼리 35/60개"를 FP1으로 자동 검출** |
@@ -195,7 +195,7 @@ RAG-Audit-Pipeline/
 │   └── benchmark.py             # 8셀 ablation 벤치마크 CLI
 ├── tests/                       # 76 tests
 ├── docs/RESEARCH_NOTES.md       # 근거 연구 원문 검증 노트
-└── data/eval/                   # 생성된 평가셋 (222 docs / 60 queries)
+└── data/eval/                   # 로컬 생성 평가셋 (`scripts/generate_eval_dataset.py` 실행 시 생성, 222 docs / 60 queries)
 ```
 
 ## 한계와 다음 단계

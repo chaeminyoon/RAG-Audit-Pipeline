@@ -141,8 +141,11 @@ class TextChunker:
             if chunk:
                 chunks.append(chunk)
 
-            # Move start position with overlap
-            start = end - self.chunk_overlap
+            if end >= len(text):
+                break
+
+            # Move start position with overlap (always advance to prevent infinite loops)
+            start = max(start + 1, end - self.chunk_overlap)
 
         return chunks
 

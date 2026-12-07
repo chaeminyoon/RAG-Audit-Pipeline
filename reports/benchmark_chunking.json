@@ -1,0 +1,155 @@
+{
+  "meta": {
+    "dataset": "BEIR SciFact (500-document deterministic subset)",
+    "full_corpus_docs": 5183,
+    "full_test_queries": 300,
+    "subset_docs": 500,
+    "subset_queries": 60,
+    "seed": 42
+  },
+  "chunk_overlap": 64,
+  "elapsed_seconds": 161.98,
+  "sweep": [
+    {
+      "chunk_size": 256,
+      "resolved_threshold": 0.985,
+      "degraded": {
+        "chunk_count": 5461,
+        "duplicate_chunks": 590,
+        "duplicate_chunk_rate": 0.10803882072880425,
+        "metrics": {
+          "recall_at_10": {
+            "mean": 0.9166666666666666,
+            "ci95": [
+              0.8416666666666667,
+              0.975
+            ]
+          },
+          "mrr_at_10": {
+            "mean": 0.808888888888889,
+            "ci95": [
+              0.7138888888888888,
+              0.8861180555555556
+            ]
+          }
+        }
+      },
+      "cleaned": {
+        "chunk_count": 4861,
+        "duplicate_chunks": 0,
+        "duplicate_chunk_rate": 0.0,
+        "removed_chunks": 600,
+        "metrics": {
+          "recall_at_10": {
+            "mean": 0.9291666666666667,
+            "ci95": [
+              0.8583333333333333,
+              0.9833333333333333
+            ]
+          },
+          "mrr_at_10": {
+            "mean": 0.810462962962963,
+            "ci95": [
+              0.716,
+              0.8871365740740741
+            ]
+          }
+        }
+      }
+    },
+    {
+      "chunk_size": 512,
+      "resolved_threshold": 0.985,
+      "degraded": {
+        "chunk_count": 2967,
+        "duplicate_chunks": 314,
+        "duplicate_chunk_rate": 0.10583080552746882,
+        "metrics": {
+          "recall_at_10": {
+            "mean": 0.9041666666666667,
+            "ci95": [
+              0.825,
+              0.9666666666666667
+            ]
+          },
+          "mrr_at_10": {
+            "mean": 0.8505555555555555,
+            "ci95": [
+              0.7616249999999999,
+              0.925
+            ]
+          }
+        }
+      },
+      "cleaned": {
+        "chunk_count": 2643,
+        "duplicate_chunks": 0,
+        "duplicate_chunk_rate": 0.0,
+        "removed_chunks": 324,
+        "metrics": {
+          "recall_at_10": {
+            "mean": 0.9041666666666667,
+            "ci95": [
+              0.825,
+              0.9666666666666667
+            ]
+          },
+          "mrr_at_10": {
+            "mean": 0.8513888888888889,
+            "ci95": [
+              0.7625,
+              0.925034722222222
+            ]
+          }
+        }
+      }
+    },
+    {
+      "chunk_size": 1024,
+      "resolved_threshold": 0.985,
+      "degraded": {
+        "chunk_count": 1267,
+        "duplicate_chunks": 140,
+        "duplicate_chunk_rate": 0.11049723756906077,
+        "metrics": {
+          "recall_at_10": {
+            "mean": 0.9375,
+            "ci95": [
+              0.875,
+              0.9875
+            ]
+          },
+          "mrr_at_10": {
+            "mean": 0.8255555555555554,
+            "ci95": [
+              0.7363680555555556,
+              0.9027777777777778
+            ]
+          }
+        }
+      },
+      "cleaned": {
+        "chunk_count": 1117,
+        "duplicate_chunks": 0,
+        "duplicate_chunk_rate": 0.0,
+        "removed_chunks": 150,
+        "metrics": {
+          "recall_at_10": {
+            "mean": 0.95,
+            "ci95": [
+              0.8833333333333333,
+              1.0
+            ]
+          },
+          "mrr_at_10": {
+            "mean": 0.8294444444444444,
+            "ci95": [
+              0.7408263888888889,
+              0.9051493055555555
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

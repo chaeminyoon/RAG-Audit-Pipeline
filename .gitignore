@@ -27,6 +27,7 @@ htmlcov/
 
 # Data
 data/uploads/
+data/beir/
 *.pdf
 *.csv
 !data/sample/*.csv

@@ -92,6 +92,34 @@ Evaluated on the controlled synthetic corpus (`222` docs, `60` queries, local mu
 
 > The eval corpus tags every passage with document-class labels from the [Power of Noise taxonomy](docs/RESEARCH_NOTES.md) (`gold`, `relevant`, `related`, `irrelevant`, plus injected duplicate/noise defects) via `scripts/generate_eval_dataset.py`, enabling direct attribution of retrieval failures.
 
+### Real-World Corpus Validation (BEIR SciFact Subset)
+
+Validated on a **500-document deterministic SciFact subset** (`seed=42`, sampled from 5,183 abstracts, 60 test queries) with local `intfloat/multilingual-e5-small` embeddings and `DataQualityScanner(dedup_method='two_stage', threshold_mode='dynamic')` ([reports/benchmark_beir_scifact.md](reports/benchmark_beir_scifact.md)):
+
+- **Clean safety check**: Running cleaning on the unmodified 500-doc subset removed `0` documents (`0` gold false positives; static fallback `0.985`), leaving Recall@10 at `0.967` (`[0.917, 1.000]`) and MRR@10 at `0.848` (`[0.762, 0.920]`).
+- **Degraded 2x2 ablation** (`590` docs after injecting `25` exact duplicates, `25` near-duplicates, `20` HTML/boilerplate snippets, and `20` truncated fragments -> cleaned `505` docs at dynamic KDE threshold `0.924`, `60/60` gold originals preserved, `0` FP1):
+
+| Corpus / Retrieval | Recall@10 (95% CI) | MRR@10 (95% CI) | NDCG@10 (95% CI) |
+|---|---|---|---|
+| degraded / dense | 0.950 [0.883, 1.000] | 0.855 [0.771, 0.924] | 0.877 [0.804, 0.938] |
+| degraded / dense+rerank | 0.850 [0.750, 0.933] | 0.758 [0.648, 0.853] | 0.783 [0.682, 0.871] |
+| **cleaned / dense** | **0.967 [0.917, 1.000]** | 0.848 [0.762, 0.920] | 0.874 [0.800, 0.934] |
+| cleaned / dense+rerank | 0.883 [0.800, 0.950] | 0.766 [0.659, 0.858] | 0.792 [0.694, 0.877] |
+
+Cleaning restores dense Recall@10 from `0.950` back to the clean `0.967` ceiling while pruning 85 defect/duplicate entries. On specialized biomedical claims, the general-domain `mmarco-mMiniLMv2` cross-encoder underperforms `e5-small` dense retrieval, though cleaning still lifts reranked Recall@10 (`0.850 -> 0.883`).
+
+### Chunk-Size Sweep (BEIR SciFact Subset)
+
+Evaluated `TextChunker(strategy=ChunkStrategy.SENTENCE, overlap=64)` across chunk sizes `256`, `512`, and `1024` chars on the degraded vs. cleaned 500-document SciFact subset ([reports/benchmark_chunking.md](reports/benchmark_chunking.md)):
+
+| Chunk Size | Stage | Chunks | Dup Rate | Recall@10 (95% CI) | MRR@10 (95% CI) |
+|---|---|---|---|---|---|
+| 256 | degraded / cleaned | 5,461 / 4,861 | 10.8% / 0.0% | 0.917 / 0.929 | 0.809 / 0.810 |
+| 512 | degraded / cleaned | 2,967 / 2,643 | 10.6% / 0.0% | 0.904 / 0.904 | **0.851 / 0.851** |
+| 1024 | degraded / cleaned | 1,267 / 1,117 | 11.0% / 0.0% | 0.938 / **0.950** | 0.826 / 0.829 |
+
+`512`-char chunks maximize early rank precision (`MRR@10 = 0.851`), while `1024`-char chunks keep abstracts mostly intact for highest `Recall@10` (`0.950` cleaned) with `4.3x` fewer indexed chunks than `256` (`1,117` vs. `4,861`).
+
 ## Engineering Findings
 
 Four defects uncovered and resolved while building the evaluation harness:
@@ -135,6 +163,13 @@ python scripts/benchmark.py --strategy moderate
 # Test dynamic KDE threshold estimation
 python scripts/benchmark.py --threshold-mode dynamic
 
+# Run on any corpus without ground_truth.csv via unlabeled query synthesis (offline heuristic or --synth-mode llm)
+python scripts/benchmark.py --data data/sample --synthesize-queries 20
+
+# Run BEIR SciFact (500-doc deterministic subset) and chunk-size sweep benchmarks
+python scripts/benchmark_beir.py
+python scripts/benchmark_chunking.py
+
 # Reproduce FP1 answer-destruction diagnosis with a miscalibrated threshold
 python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
 
@@ -161,11 +196,13 @@ RAG-Audit-Pipeline/
 │   │   ├── text_analyzer.py     # Text quality checks (6 issue types)
 │   │   └── cleaner.py           # Cleaning strategies (3 levels)
 │   ├── evaluator/               # Standard NDCG/MRR metrics, reranker, 8-cell comparison
-│   ├── evalgen/                 # Controlled eval-set generator
+│   ├── evalgen/                 # Controlled eval-set generator & unlabeled QuerySynthesizer
 │   └── ingest/                  # CSV/PDF parsers and chunker
 ├── scripts/
 │   ├── generate_eval_dataset.py # Eval-set generator CLI
-│   └── benchmark.py             # 8-cell ablation benchmark CLI
+│   ├── benchmark.py             # 8-cell ablation benchmark CLI (supports --synthesize-queries)
+│   ├── benchmark_beir.py        # BEIR SciFact 500-doc subset validation CLI
+│   └── benchmark_chunking.py    # Chunk-size sweep (256/512/1024) benchmark CLI
 ├── tests/                       # Pytest regression suite (CI verified)
 ├── docs/RESEARCH_NOTES.md       # Primary-source verification notes
 └── data/eval/                   # Generated locally via scripts/generate_eval_dataset.py (222 docs / 60 queries)
@@ -173,10 +210,9 @@ RAG-Audit-Pipeline/
 
 ## Limitations & Next Steps
 
-- **Synthetic eval corpus**: Enables exact failure attribution, but real scraped corpora add broader noise; validation on public real-world retrieval datasets is the next step.
-- **Ground-truth dependency**: Distractor analysis requires labeled queries; query synthesis for unlabeled corpora is not yet implemented.
-- **Short-form documents**: Chunk-size sweep benchmarking is deferred until a long-document corpus is added.
-- **CLI-only diagnostics**: Distractor and `FP1`/`FP2` breakdown views currently emit in CLI/Markdown reports rather than the Streamlit UI.
+- **BEIR subset & reranker domain mismatch**: Real-corpus validation uses a 500-document deterministic SciFact subset (not all 5,183 docs or multi-domain BEIR tasks), and the default multilingual `mmarco-mMiniLMv2` cross-encoder lags `e5-small` on biomedical claims; domain-tuned rerankers and broader BEIR datasets remain future work.
+- **Synthesized query bias**: Heuristic TF-IDF query synthesis (`--synthesize-queries` / Streamlit **Auto-Synthesize Queries** toggle) removes the `ground_truth.csv` prerequisite, but keyword-salient questions favor lexical/dense overlap more than organic paraphrases (`--synth-mode llm` with `OPENAI_API_KEY` mitigates this).
+- **Single-hop factual queries**: Both the controlled generator and query synthesizer target single-passage lookup rather than multi-hop synthesis across documents.
 
 ## References & License
 

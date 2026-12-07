@@ -92,6 +92,34 @@ CLI(`--threshold-mode dynamic`), Streamlit 사이드바(`Dynamic threshold (auto
 
 > 평가셋은 [Power of Noise 분류 체계](docs/RESEARCH_NOTES.md)(`gold`, `relevant`, `related`, `irrelevant` + 중복/노이즈 결함)로 라벨링된 통제 합성 코퍼스(`scripts/generate_eval_dataset.py`)로, 실패 원인을 데이터 결함 단위로 정확히 귀속할 수 있습니다.
 
+### 실데이터 검증 (BEIR SciFact 500문서 부분집합)
+
+공개 **BEIR SciFact 500문서 결정론적 부분집합**(`seed=42`, 전체 `5,183`개 초록 중 추출, 테스트 쿼리 `60`개)에 대해 로컬 `intfloat/multilingual-e5-small` 임베딩과 `DataQualityScanner(dedup_method='two_stage', threshold_mode='dynamic')`로 검증한 결과입니다([reports/benchmark_beir_scifact.md](reports/benchmark_beir_scifact.md)).
+
+- **원본 안전성 점검**: 오염 없는 500문서 원본을 클리닝했을 때 제거 문서 `0`건(gold 오탐 `0`건, 정적 폴백 `0.985`)으로, Recall@10(`0.967`, `[0.917, 1.000]`)과 MRR@10(`0.848`, `[0.762, 0.920]`)이 그대로 보존되었습니다.
+- **오염 코퍼스 2x2 ablation** (`exact_dup` 25 + `near_dup` 25 + HTML 상용구 20 + 잘린 단편 20 주입 -> 총 `590`문서, 동적 KDE 임계값 `0.924`에서 `505`문서로 정제, gold 원본 `60/60` 보존, `FP1` `0`건):
+
+| 코퍼스 / 검색 | Recall@10 (95% CI) | MRR@10 (95% CI) | NDCG@10 (95% CI) |
+|---|---|---|---|
+| degraded / dense | 0.950 [0.883, 1.000] | 0.855 [0.771, 0.924] | 0.877 [0.804, 0.938] |
+| degraded / dense+rerank | 0.850 [0.750, 0.933] | 0.758 [0.648, 0.853] | 0.783 [0.682, 0.871] |
+| **cleaned / dense** | **0.967 [0.917, 1.000]** | 0.848 [0.762, 0.920] | 0.874 [0.800, 0.934] |
+| cleaned / dense+rerank | 0.883 [0.800, 0.950] | 0.766 [0.659, 0.858] | 0.792 [0.694, 0.877] |
+
+클리닝은 노이즈·중복 85건을 제거하면서 dense Recall@10을 `0.950`에서 clean 기준선(`0.967`)으로 복원했습니다. 일반 도메인용 `mmarco-mMiniLMv2` cross-encoder는 의생명 초록에서 `e5-small` dense 검색보다 낮은 점수를 보였으나, 클리닝 후 리랭킹 Recall@10(`0.850 -> 0.883`) 역시 일관되게 상승했습니다.
+
+### 청크 크기 스윕 (BEIR SciFact 부분집합)
+
+동일 500문서 SciFact 오염/정제 코퍼스에서 `TextChunker(strategy=ChunkStrategy.SENTENCE, overlap=64)`의 청크 크기(`256`, `512`, `1024`자)를 비교했습니다([reports/benchmark_chunking.md](reports/benchmark_chunking.md)).
+
+| 청크 크기 | 단계 (오염 / 정제) | 청크 수 | 중복 청크 비율 | Recall@10 | MRR@10 |
+|---|---|---|---|---|---|
+| 256 | degraded / cleaned | 5,461 / 4,861 | 10.8% / 0.0% | 0.917 / 0.929 | 0.809 / 0.810 |
+| 512 | degraded / cleaned | 2,967 / 2,643 | 10.6% / 0.0% | 0.904 / 0.904 | **0.851 / 0.851** |
+| 1024 | degraded / cleaned | 1,267 / 1,117 | 11.0% / 0.0% | 0.938 / **0.950** | 0.826 / 0.829 |
+
+`512`자 청크는 상위 순위 정밀도(`MRR@10 = 0.851`)가 가장 높고, `1024`자 청크는 초록 문맥을 보존해 `Recall@10`(`0.950`)이 가장 높으면서도 `256`자 대비 인덱싱 청크 수를 `4.3`배(`1,117` vs `4,861`) 줄입니다.
+
 ## 구현 중 발견한 엔지니어링 교훈
 
 측정 파이프라인을 구축하며 직접 발견하고 수정한 4가지 결함입니다.
@@ -135,6 +163,13 @@ python scripts/benchmark.py --strategy moderate
 # 동적 KDE 임계값 추정 실행
 python scripts/benchmark.py --threshold-mode dynamic
 
+# ground_truth.csv 없는 코퍼스용 비라벨 쿼리 자동 합성 실행 (오프라인 휴리스틱 또는 --synth-mode llm)
+python scripts/benchmark.py --data data/sample --synthesize-queries 20
+
+# BEIR SciFact 500문서 부분집합 및 청크 크기 스윕 벤치마크 실행
+python scripts/benchmark_beir.py
+python scripts/benchmark_chunking.py
+
 # 잘못된 임계값(0.92)으로 FP1 정답 파괴 진단 재현
 python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
 
@@ -161,11 +196,13 @@ RAG-Audit-Pipeline/
 │   │   ├── text_analyzer.py     # 텍스트 품질 검사 (6개 이슈 유형)
 │   │   └── cleaner.py           # 클리닝 전략 (3단계)
 │   ├── evaluator/               # 표준 NDCG/MRR 지표, 리랭커, 8-cell 비교
-│   ├── evalgen/                 # 통제 평가셋 생성기
+│   ├── evalgen/                 # 통제 평가셋 생성기 및 비라벨 QuerySynthesizer
 │   └── ingest/                  # CSV/PDF 파서 및 청커
 ├── scripts/
 │   ├── generate_eval_dataset.py # 평가셋 생성 CLI
-│   └── benchmark.py             # 8셀 ablation 벤치마크 CLI
+│   ├── benchmark.py             # 8셀 ablation 벤치마크 CLI (--synthesize-queries 지원)
+│   ├── benchmark_beir.py        # BEIR SciFact 500문서 부분집합 검증 CLI
+│   └── benchmark_chunking.py    # 청크 크기 스윕(256/512/1024) 벤치마크 CLI
 ├── tests/                       # Pytest 회귀 테스트 (CI 검증)
 ├── docs/RESEARCH_NOTES.md       # 근거 연구 원문 검증 노트
 └── data/eval/                   # 로컬 생성 평가셋 (`scripts/generate_eval_dataset.py` 실행 시 생성, 222 docs / 60 queries)
@@ -173,10 +210,9 @@ RAG-Audit-Pipeline/
 
 ## 한계와 다음 단계
 
-- **통제 합성 평가셋**: 원인 귀속 분석에는 유리하지만 실제 스크랩 코퍼스의 잡음 다양성을 다 담지 못하므로 공개 실데이터 벤치마크 검증이 다음 단계입니다.
-- **GT 쿼리 의존성**: distractor 분석은 정답 쿼리가 필요하며, GT 없는 코퍼스용 쿼리 합성 근사는 미구현 상태입니다.
-- **단문 위주 평가셋**: 청크 크기 스윕 벤치마크는 장문 코퍼스가 필요해 보류 중입니다.
-- **CLI 리포트 전용 진단 뷰**: distractor 및 `FP1`/`FP2` 분류 상세 뷰는 현재 CLI/Markdown 리포트에만 노출됩니다.
+- **BEIR 부분집합 및 리랭커 도메인 불일치**: 공개 데이터 검증은 전체 `5,183`건 중 `500`문서 결정론적 부분집합 기준이며, 기본 다국어 `mmarco-mMiniLMv2` 리랭커는 의생명 초록에서 `e5-small` 대비 점수가 낮습니다. 도메인 특화 리랭커와 다중 BEIR 태스크 확장이 다음 과제입니다.
+- **합성 쿼리의 어휘 편향**: 오프라인 TF-IDF 기반 쿼리 합성(`--synthesize-queries` / Streamlit **Auto-Synthesize Queries** 토글)으로 GT 없는 진단이 가능하지만, 핵심어 포함 질문 특성상 실제 사용자 패러프레이즈보다 검색이 유리할 수 있습니다(`OPENAI_API_KEY` 설정 시 `--synth-mode llm`으로 완화 가능).
+- **단일 문서 사실 조회 위주**: 통제 평가셋과 쿼리 합성기 모두 여러 문서를 종합하는 multi-hop 추론보다는 단일 패시지 사실 조회를 가정합니다.
 
 ## 참고 문헌 및 라이선스
 

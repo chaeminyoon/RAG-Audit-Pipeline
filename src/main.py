@@ -19,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import get_settings, setup_logging, get_logger
 from src.ingest import PDFParser, CSVLoader, TextChunker, ChunkStrategy
+from src.evalgen import QuerySynthesizer
 from src.scanner import DataQualityScanner, CleaningStrategy
+from src.scanner.distractor_analyzer import DistractorAnalyzer, classify_retrieval_failures
 from src.embeddings import get_embedding_provider
 from src.evaluator import RAGEvaluator
 
@@ -87,6 +89,12 @@ def init_session_state():
         "scan_result": None,
         "cleaned_result": None,
         "comparison_result": None,
+        "distractor_report": None,
+        "failure_breakdown": None,
+        "auto_synthesize_queries": False,
+        "synth_n_queries": 20,
+        "synth_mode": "heuristic",
+        "queries_synthesized": False,
         "current_page": "upload",
         "cohere_connected": False,
         "pinecone_connected": False,
@@ -274,9 +282,48 @@ def render_upload_page():
                     {"query_id": g.query_id, "query": g.query, "relevant_doc_ids": g.relevant_doc_ids}
                     for g in ground_truth
                 ]
+                st.session_state.queries_synthesized = False
                 st.success(f"Loaded {len(ground_truth)} queries")
             except Exception as e:
                 st.error(f"Error: {e}")
+
+        st.divider()
+        auto_synth = st.toggle(
+            "Auto-Synthesize Queries (No Ground Truth)",
+            value=st.session_state.get("auto_synthesize_queries", False),
+            help=(
+                "Automatically synthesize factual lookup queries from uploaded "
+                "documents when no ground_truth.csv is available."
+            ),
+        )
+        st.session_state.auto_synthesize_queries = auto_synth
+        if auto_synth:
+            st.session_state.synth_n_queries = st.number_input(
+                "Queries to synthesize",
+                min_value=5,
+                max_value=100,
+                value=int(st.session_state.get("synth_n_queries", 20)),
+                step=5,
+                key="upload_synth_n",
+            )
+            st.session_state.synth_mode = st.selectbox(
+                "Synthesis mode",
+                options=["heuristic", "llm"],
+                index=0 if st.session_state.get("synth_mode", "heuristic") == "heuristic" else 1,
+                key="upload_synth_mode",
+            )
+            if st.session_state.documents and st.button(
+                "Synthesize Queries Now", use_container_width=True
+            ):
+                synthesized = QuerySynthesizer(
+                    mode=st.session_state.synth_mode
+                ).synthesize(
+                    st.session_state.documents,
+                    n_queries=int(st.session_state.synth_n_queries),
+                )
+                st.session_state.ground_truth = synthesized
+                st.session_state.queries_synthesized = True
+                st.success(f"Synthesized {len(synthesized)} queries ({st.session_state.synth_mode})")
 
     # Navigation button
     st.divider()
@@ -483,11 +530,15 @@ def render_scan_page():
                 st.session_state.current_page = "upload"
                 st.rerun()
         with col2:
-            if st.session_state.ground_truth and st.button("Proceed to Benchmark →", type="primary", use_container_width=True):
-                st.session_state.current_page = "benchmark"
-                st.rerun()
-            elif not st.session_state.ground_truth:
-                st.info("Upload ground truth queries for benchmarking")
+            if st.session_state.ground_truth or st.session_state.get("auto_synthesize_queries"):
+                if st.button("Proceed to Benchmark →", type="primary", use_container_width=True):
+                    st.session_state.current_page = "benchmark"
+                    st.rerun()
+            else:
+                if st.button("Auto-Synthesize Queries & Proceed →", use_container_width=True):
+                    st.session_state.auto_synthesize_queries = True
+                    st.session_state.current_page = "benchmark"
+                    st.rerun()
 
 
 def render_benchmark_page():
@@ -502,9 +553,45 @@ def render_benchmark_page():
         st.warning("Please run quality scan first")
         return
 
-    if not st.session_state.ground_truth:
-        st.warning("Please upload ground truth queries for benchmarking")
+    auto_synth = st.toggle(
+        "Auto-Synthesize Queries (No Ground Truth)",
+        value=st.session_state.get("auto_synthesize_queries", False),
+        key="benchmark_auto_synth",
+        help="Synthesize factual evaluation queries directly from your uploaded corpus.",
+    )
+    st.session_state.auto_synthesize_queries = auto_synth
+
+    if auto_synth:
+        c1, c2 = st.columns(2)
+        with c1:
+            st.session_state.synth_n_queries = st.number_input(
+                "Queries to synthesize",
+                min_value=5,
+                max_value=100,
+                value=int(st.session_state.get("synth_n_queries", 20)),
+                step=5,
+                key="bench_synth_n",
+            )
+        with c2:
+            st.session_state.synth_mode = st.selectbox(
+                "Synthesis mode",
+                options=["heuristic", "llm"],
+                index=0 if st.session_state.get("synth_mode", "heuristic") == "heuristic" else 1,
+                key="bench_synth_mode",
+            )
+
+    if not st.session_state.ground_truth and not auto_synth:
+        st.warning(
+            "No ground truth CSV loaded. Enable 'Auto-Synthesize Queries (No Ground Truth)' "
+            "above or upload ground_truth.csv on the Upload page."
+        )
         return
+
+    if st.session_state.get("queries_synthesized") and st.session_state.ground_truth:
+        st.info(
+            f"Using {len(st.session_state.ground_truth)} auto-synthesized queries "
+            f"(mode={st.session_state.get('synth_mode', 'heuristic')})"
+        )
 
     # Run benchmark button
     if st.button("Run Benchmark", type="primary", use_container_width=True):
@@ -530,6 +617,21 @@ def render_benchmark_page():
                 scan_result = st.session_state.scan_result
                 cleaned_result = st.session_state.cleaned_result
 
+                if auto_synth or not st.session_state.ground_truth:
+                    status_text.text("Synthesizing evaluation queries...")
+                    st.session_state.ground_truth = QuerySynthesizer(
+                        mode=st.session_state.get("synth_mode", "heuristic")
+                    ).synthesize(
+                        st.session_state.documents,
+                        n_queries=int(st.session_state.get("synth_n_queries", 20)),
+                    )
+                    st.session_state.queries_synthesized = True
+
+                queries = st.session_state.ground_truth
+                if not queries:
+                    st.error("No valid queries available for evaluation (corpus documents may be too short).")
+                    return
+
                 # Re-embed cleaned documents with the configured backend
                 embedder = get_embedding_provider()
                 cleaned_texts = [d["text"] for d in cleaned_result.cleaned_documents]
@@ -537,7 +639,7 @@ def render_benchmark_page():
 
                 evaluator = RAGEvaluator()
                 comparison = evaluator.compare(
-                    queries=st.session_state.ground_truth,
+                    queries=queries,
                     original_documents=st.session_state.documents,
                     original_embeddings=scan_result.embeddings,
                     cleaned_documents=cleaned_result.cleaned_documents,
@@ -545,7 +647,36 @@ def render_benchmark_page():
                     progress_callback=progress_callback,
                 )
 
+                # Hard-distractor & FP1/FP2 failure attribution
+                analyzer = DistractorAnalyzer(evaluator, k=evaluator.k)
+                distractor_report = analyzer.analyze(queries, namespace="original")
+                orig_eval = evaluator.evaluate(queries=queries, namespace="original", use_rerank=False)
+                clean_eval = evaluator.evaluate(queries=queries, namespace="cleaned", use_rerank=False)
+                full_gt = {q["query_id"]: set(q["relevant_doc_ids"]) for q in queries}
+                failure_breakdown = {
+                    "original": {
+                        k: len(v)
+                        for k, v in classify_retrieval_failures(
+                            orig_eval.query_results,
+                            corpus_doc_ids={d["id"] for d in st.session_state.documents},
+                            k=evaluator.k,
+                            full_ground_truth=full_gt,
+                        ).items()
+                    },
+                    "cleaned": {
+                        k: len(v)
+                        for k, v in classify_retrieval_failures(
+                            clean_eval.query_results,
+                            corpus_doc_ids={d["id"] for d in cleaned_result.cleaned_documents},
+                            k=evaluator.k,
+                            full_ground_truth=full_gt,
+                        ).items()
+                    },
+                }
+
                 st.session_state.comparison_result = comparison
+                st.session_state.distractor_report = distractor_report
+                st.session_state.failure_breakdown = failure_breakdown
                 progress_bar.progress(1.0)
                 status_text.text("Benchmark complete!")
                 st.success("Benchmark completed successfully!")
@@ -653,6 +784,34 @@ def render_benchmark_page():
                 ),
                 use_container_width=True,
             )
+
+        # Hard-Distractor & Failure Analysis
+        if st.session_state.get("distractor_report") is not None:
+            st.divider()
+            st.markdown("#### Hard-Distractor & Failure Analysis")
+            dist_report = st.session_state.distractor_report
+            fb = st.session_state.get("failure_breakdown") or {}
+            orig_fb = fb.get("original", {})
+            clean_fb = fb.get("cleaned", {})
+
+            dcol1, dcol2, dcol3 = st.columns(3)
+            with dcol1:
+                st.metric("Queries with Displacement", dist_report.queries_with_displacement)
+            with dcol2:
+                st.metric("Distractor Documents", len(dist_report.distractors))
+            with dcol3:
+                st.metric("Cleaned FP1 (Lost Answers)", clean_fb.get("fp1_missing_content", 0))
+
+            st.caption(
+                f"Failure breakdown — Original: OK {orig_fb.get('ok', 0)} / FP2 {orig_fb.get('fp2_missed_top_ranked', 0)} "
+                f"· Cleaned: OK {clean_fb.get('ok', 0)} / FP1 {clean_fb.get('fp1_missing_content', 0)} / "
+                f"FP2 {clean_fb.get('fp2_missed_top_ranked', 0)}"
+            )
+            if dist_report.top_distractors:
+                st.dataframe(
+                    pd.DataFrame(dist_report.top_distractors[:10])[["doc_id", "displacements", "queries"]],
+                    use_container_width=True,
+                )
 
         # Navigation
         st.divider()

@@ -24,6 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from config import get_logger
+from src.evalgen import QuerySynthesizer
 from src.scanner import DataQualityScanner, CleaningStrategy
 from src.scanner.distractor_analyzer import DistractorAnalyzer, classify_retrieval_failures
 from src.evaluator import RAGEvaluator
@@ -31,27 +32,49 @@ from src.evaluator import RAGEvaluator
 logger = get_logger("scripts.benchmark")
 
 
-def load_data(data_dir: str):
-    with open(f"{data_dir}/documents.csv") as f:
+def load_data(
+    data_dir: str,
+    synthesize_queries: Optional[int] = None,
+    synth_mode: str = "heuristic",
+    seed: int = 42,
+):
+    docs_path = f"{data_dir}/documents.csv"
+    if not os.path.exists(docs_path) and data_dir == "data/eval" and os.path.exists("data/sample/documents.csv"):
+        logger.warning("data/eval/documents.csv not found; falling back to data/sample")
+        data_dir = "data/sample"
+        docs_path = f"{data_dir}/documents.csv"
+
+    with open(docs_path) as f:
         documents = [
             {"id": r["id"], "text": r["text"], "metadata": {"category": r.get("category", "")}}
             for r in csv.DictReader(f)
         ]
-    with open(f"{data_dir}/ground_truth.csv") as f:
-        queries = [
-            {
-                "query_id": r["query_id"],
-                "query": r["query"],
-                "relevant_doc_ids": [x.strip() for x in r["relevant_doc_ids"].split(",")],
-            }
-            for r in csv.DictReader(f)
-        ]
+
+    gt_path = f"{data_dir}/ground_truth.csv"
+    if synthesize_queries is not None or not os.path.exists(gt_path):
+        n_q = synthesize_queries if synthesize_queries is not None else min(30, len(documents))
+        synthesizer = QuerySynthesizer(mode=synth_mode, seed=seed)
+        queries = synthesizer.synthesize(documents, n_queries=n_q)
+        queries_source = f"synthesized:{synth_mode}"
+        logger.info(f"Synthesized {len(queries)} queries (mode={synth_mode}) from {docs_path}")
+    else:
+        with open(gt_path) as f:
+            queries = [
+                {
+                    "query_id": r["query_id"],
+                    "query": r["query"],
+                    "relevant_doc_ids": [x.strip() for x in r["relevant_doc_ids"].split(",") if x.strip()],
+                }
+                for r in csv.DictReader(f)
+            ]
+        queries_source = "ground_truth.csv"
+
     labels = {}
     labels_path = f"{data_dir}/doc_labels.csv"
     if os.path.exists(labels_path):
         with open(labels_path) as f:
             labels = {r["doc_id"]: r for r in csv.DictReader(f)}
-    return documents, queries, labels
+    return documents, queries, labels, queries_source
 
 
 def fact_recall_at_k(
@@ -200,17 +223,22 @@ def write_markdown_report(report: dict, path: str) -> None:
     def ndcg(cell):
         return res.get(cell, {}).get("ndcg", {}).get("mean")
 
+    def _fmt_opt(val):
+        return f"{val:.2f}" if isinstance(val, (int, float)) else "n/a"
+
     reasons = " · ".join(f"{k} {v}" for k, v in corpus.get("removal_reasons", {}).items())
+    q_src = cfg.get("queries_source", "ground_truth.csv")
     L = ["# RAG Data Quality Report", ""]
-    L += [f"`benchmark.py --strategy {cfg['strategy']}`  ·  dedup: {cfg['dedup_method']}  ·  k={cfg['k']}", ""]
+    L += [f"`benchmark.py --strategy {cfg['strategy']}`  ·  dedup: {cfg['dedup_method']}  ·  k={cfg['k']}  ·  queries: {q_src}", ""]
     L += ["## Corpus", "", "| stage | count |", "|---|---|",
           f"| documents (in) | {corpus['total']} |",
           f"| after cleaning | {corpus['cleaned']} |",
           f"| removed | {corpus['removed']}  ({reasons}) |", ""]
-    L += ["## Cleaning quality (label-verified)", "", "| metric | value |", "|---|---|",
-          f"| dedup precision | {attr.get('dedup_precision', 0):.2f} |",
-          f"| dedup recall | {attr.get('dedup_recall', 0):.2f} |",
-          f"| gold documents removed | {attr.get('removed_by_true_class', {}).get('gold', 0)} |", ""]
+    if attr:
+        L += ["## Cleaning quality (label-verified)", "", "| metric | value |", "|---|---|",
+              f"| dedup precision | {_fmt_opt(attr.get('dedup_precision'))} |",
+              f"| dedup recall | {_fmt_opt(attr.get('dedup_recall'))} |",
+              f"| gold documents removed | {attr.get('removed_by_true_class', {}).get('gold', 0)} |", ""]
     L += ["## Retrieval — 8-cell ablation · NDCG@10", "",
           "| corpus / retrieval | base | + rerank |", "|---|---|---|"]
     for corp in ["original", "cleaned"]:
@@ -219,10 +247,11 @@ def write_markdown_report(report: dict, path: str) -> None:
             L.append(f"| {corp} / {mode} | {b:.3f} | {r:.3f} |")
     L.append("")
     o, c = fb.get("original", {}), fb.get("cleaned", {})
+    total_q = sum(o.values()) or sum(c.values())
     worst = (dist.get("worst_offenders") or [[None, 0]])[0]
     L += ["## Diagnostics", "",
-          f"- **failure classification** — original OK {o.get('ok', 0)}/60 · "
-          f"cleaned OK {c.get('ok', 0)}/60  (FP1 {c.get('fp1_missing_content', 0)} · "
+          f"- **failure classification** — original OK {o.get('ok', 0)}/{total_q} · "
+          f"cleaned OK {c.get('ok', 0)}/{total_q}  (FP1 {c.get('fp1_missing_content', 0)} · "
           f"FP2 {c.get('fp2_missed_top_ranked', 0)})",
           f"- **hard-distractor** — {dist.get('distractor_documents', 0)} documents displaced "
           f"answers in {dist.get('queries_with_displacement', 0)} queries "
@@ -249,11 +278,25 @@ def main():
                         help="'dynamic' estimates the cutoff per scan from the "
                              "similarity distribution (KDE valley), falling back "
                              "to the static value when no bimodal signal exists")
+    parser.add_argument("--synthesize-queries", type=int, default=None,
+                        help="Synthesize N factual queries from the corpus instead of "
+                             "reading ground_truth.csv (also used automatically if "
+                             "ground_truth.csv is absent)")
+    parser.add_argument("--synth-mode", default="heuristic",
+                        choices=["heuristic", "llm"],
+                        help="Query synthesis mode (default: offline heuristic)")
+    parser.add_argument("--seed", type=int, default=42,
+                        help="Random seed for query synthesis")
     parser.add_argument("--out", default="reports")
     args = parser.parse_args()
 
-    documents, queries, labels = load_data(args.data)
-    print(f"loaded {len(documents)} documents / {len(queries)} queries")
+    documents, queries, labels, queries_source = load_data(
+        args.data,
+        synthesize_queries=args.synthesize_queries,
+        synth_mode=args.synth_mode,
+        seed=args.seed,
+    )
+    print(f"loaded {len(documents)} documents / {len(queries)} queries ({queries_source})")
 
     # 1) 스캔 + 클리닝
     t0 = time.time()
@@ -372,7 +415,7 @@ def main():
         print("cleaning attribution:", json.dumps(attribution, ensure_ascii=False))
 
     report = {
-        "config": vars(args),
+        "config": {**vars(args), "queries_source": queries_source},
         "cleaning_attribution": attribution,
         "failure_breakdown": failure_breakdown,
         "distractor_analysis": {

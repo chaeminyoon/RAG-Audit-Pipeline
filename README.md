@@ -10,7 +10,6 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
   <a href="https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml"><img src="https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/API%20keys-not%20required-success" alt="API keys not required">
 </p>
 
 Degraded RAG retrieval is often caused by corpus defects rather than the embedding model: duplicate chunks crowd the top-k, plausible distractors outrank ground-truth passages, and aggressive deduplication deletes answers altogether. This pipeline turns each failure mode into a measurable check, repairs the corpus, and verifies the effect in an 8-cell before/after ablation.

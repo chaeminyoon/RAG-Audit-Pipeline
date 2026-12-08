@@ -10,7 +10,6 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
   <a href="https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml"><img src="https://github.com/chaeminyoon/RAG-Audit-Pipeline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/API%20keys-not%20required-success" alt="API keys not required">
 </p>
 
 RAG 검색 성능 저하의 주원인은 임베딩 모델보다 코퍼스 품질 결함인 경우가 많습니다. 중복 청크가 top-k를 점유하고, 정답처럼 보이는 distractor가 실제 답을 밀어내며, 과도한 중복 제거는 정답 문서 자체를 지웁니다. 이 도구는 각 실패 유형을 측정 가능한 검사로 만들고, 수리 전후 효과를 8셀 ablation 벤치마크로 검증합니다.
